@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import httpx
 from supabase import create_client
 
 import utils
@@ -223,6 +225,25 @@ def _guardar_indice(vistos: dict):
         'actualizado': datetime.now().isoformat(timespec='seconds')})
 
 
+# Fallas de red: internet que se va un momento, o Supabase que corta la
+# conexión. Antes cualquiera de estas tumbaba la revisión del día entera.
+FALLAS_DE_RED = (httpx.HTTPError, ConnectionResetError, TimeoutError, OSError)
+
+
+def _reintentar(etiqueta, hacer, intentos: int = 4, espera: int = 5):
+    """Repite una llamada cuando la red falla, esperando cada vez más."""
+    for n in range(1, intentos + 1):
+        try:
+            return hacer()
+        except FALLAS_DE_RED as e:
+            if n == intentos:
+                raise
+            print(f"   {etiqueta}: {type(e).__name__}. Vuelvo a intentar "
+                  f"({n} de {intentos - 1}) en {espera} segundos.", flush=True)
+            time.sleep(espera)
+            espera *= 2
+
+
 def main() -> int:
     url, key = _credenciales_supabase()
     sb = create_client(url, key)
@@ -230,11 +251,26 @@ def main() -> int:
     drive = Drive()
 
     total_nuevas = 0
+    fallaron = []
     for pid, info in utils.PROYECTOS.items():
         if not drive.abrir(info['drive'], info['raiz'], utils.ruta_local(pid)):
             continue      # sin carpeta en Drive, o sin acceso todavía
-        print(f"\n--- {utils.etiqueta_proyecto(pid)} · {info['drive']}", flush=True)
-        total_nuevas += _revisar(sb, drive, info['db'])
+        nombre = utils.etiqueta_proyecto(pid)
+        print(f"\n--- {nombre} · {info['drive']}", flush=True)
+        # Cada proyecto se revisa aparte: si uno falla, los demás siguen.
+        # Reintentar es seguro porque lo ya propuesto queda anotado en el
+        # índice y no se vuelve a proponer.
+        try:
+            total_nuevas += _reintentar(nombre, lambda: _revisar(sb, drive, info['db']))
+        except Exception as e:
+            fallaron.append((nombre, f"{type(e).__name__}: {e}"))
+            print(f"   NO SE PUDO REVISAR: {type(e).__name__}: {e}", flush=True)
+
+    if fallaron:
+        print("\nATENCION: hoy no se pudo revisar:", flush=True)
+        for nombre, motivo in fallaron:
+            print(f"   - {nombre}: {motivo}", flush=True)
+        return 1
     return 0
 
 
