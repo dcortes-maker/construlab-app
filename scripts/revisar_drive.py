@@ -210,10 +210,11 @@ def _ya_propuesto() -> dict:
     Guarda si el archivo era legible para poder volver a proponerlo si alguien
     reemplaza un anexo escaneado por uno hecho en Excel.
     """
-    try:
-        indice = utils._leer_doc(RUTA_INDICE)
-    except Exception:
-        indice = None
+    # Si el índice no se puede leer NO se devuelve vacío: vacío significa «no
+    # se ha propuesto nada» y eso volvía a proponer a todo el mundo. Que falle
+    # y que el proyecto se salte la revisión de hoy; mañana se repone solo.
+    # Cuando el archivo todavía no existe, _leer_doc devuelve None sin fallar.
+    indice = utils._leer_doc(RUTA_INDICE)
     datos = (indice or {}).get('archivos') or {}
     return {k: bool(v) for k, v in datos.items()} if isinstance(datos, dict) \
         else {a: False for a in datos}
@@ -284,12 +285,19 @@ def _revisar(sb, drive, proyecto: str) -> int:
     con_plan = (existen - sin_plan) | retirados
 
     ya = _ya_propuesto()
+    # Red de seguridad: lo que ya está esperando en el buzón no se vuelve a
+    # proponer, aunque el índice se haya perdido. Sin esto, un solo tropiezo
+    # leyendo el índice le dejaba al equipo el mismo cliente repetido.
+    en_buzon = {p['unidad'] for p in utils.listar_buzon(proyecto)}
     nuevas = repetidas = ilegibles = 0
 
     for carpeta in drive.apartamentos():
         apto = _normalizar(carpeta.rsplit('/', 1)[-1])
         if not apto or apto in con_plan:
             continue          # ya está con su plan: no hay nada que proponer
+        if apto in en_buzon:
+            repetidas += 1
+            continue          # ya está esperando aprobación en el buzón
 
         archivos = drive.archivos(carpeta)
         anexos = [a for a in archivos if utils.clasificar_documento(a) == 'anexo']
@@ -358,6 +366,7 @@ def _revisar(sb, drive, proyecto: str) -> int:
         })
         ya[f"{carpeta}/{elegido}"] = True
         _guardar_indice(ya)
+        en_buzon.add(apto)       # por si hay que reintentar en esta misma corrida
         nuevas += 1
         con = f" + contrato «{contrato}»" if contrato else " (sin contrato en la carpeta)"
         print(f"  propuesta: {apto} — {len(cuotas)} cuotas, ${sum(float(c.get('monto') or 0) for c in cuotas):,.2f}"

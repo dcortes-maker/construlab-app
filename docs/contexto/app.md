@@ -96,6 +96,16 @@ otro; si no puede estar seguro, no toca ninguna y avisa.
 el buzón como propuesta, con las cuotas editables, y solo al aprobar se crea.
 Un anexo escaneado no se propone: no hay cuotas que leer.
 
+**Nunca dos propuestas del mismo lote.** `revisar_drive.py` lo evita por dos
+caminos a la vez, y los dos hacen falta: el índice `sistema/buzon/_indice.json`,
+que anota qué archivo ya se leyó, y la lista de lo que está pendiente en el
+buzón, que se consulta al empezar cada proyecto. Si el índice no se puede leer,
+la revisión de ese proyecto falla a propósito en vez de seguir con el índice
+vacío: vacío significaría «no se ha propuesto nada» y volvería a proponer a
+todo el mundo. Eso fue justo lo que pasó entre noviembre y diciembre de 2026,
+cuando el error de lectura se tragaba en silencio: un lote llegó a tener doce
+propuestas iguales.
+
 **Retirar no borra.** Las filas del cliente pasan a `<proyecto>#retirado#<id>` y
 su reserva viva se va con él. Sin devolución el abono sigue sumando al total,
 bajo «De retirados»; con devolución sale del total y queda pendiente hasta que
@@ -144,3 +154,5 @@ Los demás adjuntos (fotos, Word, comprobantes sin esas palabras) se quedan solo
 El control vivía en el Excel `ABONOS DE CLIENTES/CONTROL_ABONOS_RIVIERA_PARK.xlsm`. `migrar_supabase.py` fue la carga única hacia Supabase y no se vuelve a correr. Está en `.gitignore`.
 
 Había un respaldo diario en `~/Respaldos_Riviera_Park/respaldo_diario.py`. Ese archivo ya no está. El respaldo de documentos vive en Railway.
+
+Revisado: 2026-12-16
