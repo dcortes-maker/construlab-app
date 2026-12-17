@@ -6,10 +6,37 @@ from supabase import create_client, Client
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
+import httpx
 import io
 import json
 import re
 import secrets
+import time
+
+
+# Fallas de red: el internet de la oficina se va un momento, o Supabase corta
+# la conexión. En esta Mac no son raras —pasan casi todas las semanas—, así que
+# las tareas de la noche y de la mañana reintentan antes de rendirse.
+FALLAS_DE_RED = (httpx.HTTPError, ConnectionResetError, TimeoutError, OSError)
+
+
+def reintentar(etiqueta, hacer, intentos: int = 4, espera: int = 5):
+    """Repite una llamada cuando la red falla, esperando cada vez más.
+
+    Si se acaban los intentos deja salir el error: quien llama decide si se
+    salta esa pieza y sigue, o si abandona. Lo que no se vale es seguir como si
+    la llamada hubiera funcionado.
+    """
+    for n in range(1, intentos + 1):
+        try:
+            return hacer()
+        except FALLAS_DE_RED as e:
+            if n == intentos:
+                raise
+            print(f"   {etiqueta}: {type(e).__name__}. Vuelvo a intentar "
+                  f"({n} de {intentos - 1}) en {espera} segundos.", flush=True)
+            time.sleep(espera)
+            espera *= 2
 
 # Carpeta de Drive donde vive cada proyecto. Cada uno tiene la suya en
 # «Construlab → Proyectos»; el robot solo ve las que le hayan compartido.

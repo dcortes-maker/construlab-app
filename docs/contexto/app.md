@@ -116,7 +116,17 @@ alguien confirme la transferencia.
 Son dos respaldos que corren juntos todas las noches a las 7:00 p.m. de Panamá, lanzados por `scripts/respaldo_diario.sh`:
 
 - `scripts/respaldo_base_drive.py` — la base de datos. Va primero porque es lo único que no se puede reconstruir de ninguna otra forma. Destino: `1. PROYECTO RIVIERA PARK/Respaldos_Riviera_Park/diario/AAAA-MM-DD/`, con `1. Consultar en Excel` (.csv), `2. Restaurar el sistema` (.json más la estructura de las tablas) y un `LEEME.md` con los conteos del día. Guarda 30 días; el día 1 de cada mes no se borra nunca. Las tablas las pregunta a Supabase, así que una tabla nueva queda respaldada sola.
-- `scripts/respaldo_documentos_drive.py` — los PDF, una carpeta por apartamento. No cambió.
+- `scripts/respaldo_documentos_drive.py` — los PDF, una carpeta por apartamento.
+
+**La red se cae a ratos y eso no puede costar el respaldo del día.** Las dos
+tareas de la noche y la de la mañana reintentan con `utils.reintentar()`, que
+espera cada vez más y al final deja salir el error. Encima de eso, cada proyecto
+va en su propio `try`: si uno falla, los demás se respaldan igual, y al final se
+imprime cuáles quedaron pendientes. Un documento que no se deja bajar se anota y
+se sigue, en vez de tumbar la copia de los otros setenta apartamentos. Antes de
+esto, un solo `httpx.ReadError` mataba el proceso donde cayera: los documentos
+de Villas del Bosque nunca llegaron a copiarse porque el respaldo se moría
+siempre en Riviera, que va primero.
 
 Quien lo dispara en esta Mac es `com.construlab.respaldo-riviera` (en `~/Library/LaunchAgents`). El log queda en `/Users/daylincortes/Respaldos_Riviera_Park/diario/salida.log`.
 
@@ -155,4 +165,4 @@ El control vivía en el Excel `ABONOS DE CLIENTES/CONTROL_ABONOS_RIVIERA_PARK.xl
 
 Había un respaldo diario en `~/Respaldos_Riviera_Park/respaldo_diario.py`. Ese archivo ya no está. El respaldo de documentos vive en Railway.
 
-Revisado: 2026-12-16
+Revisado: 2026-12-17

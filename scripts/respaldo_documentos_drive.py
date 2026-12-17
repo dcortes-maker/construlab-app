@@ -66,7 +66,9 @@ def _fecha(valor):
 
 
 def _listar_storage(sb, folder: str) -> list:
-    return sb.storage.from_(BUCKET).list(folder, {"limit": 1000}) or []
+    return utils.reintentar(
+        f"listando «{folder}»",
+        lambda: sb.storage.from_(BUCKET).list(folder, {"limit": 1000}) or [])
 
 
 def _apto(unidad: str) -> str:
@@ -226,13 +228,25 @@ def main() -> int:
     sb = create_client(url, key)
     utils.configurar_cliente(sb)
 
+    fallaron = []
     for pid, info in utils.PROYECTOS.items():
         destino = _destino(info["drive"], info["raiz"])
         if destino is None:
             print(f"\n--- {utils.etiqueta_proyecto(pid)}: sin carpeta de Drive todavia", flush=True)
             continue
-        print(f"\n--- {utils.etiqueta_proyecto(pid)} · {info['drive']}", flush=True)
-        _respaldar(sb, destino, info["db"])
+        nombre = utils.etiqueta_proyecto(pid)
+        print(f"\n--- {nombre} · {info['drive']}", flush=True)
+        try:
+            _respaldar(sb, destino, info["db"])
+        except Exception as e:
+            fallaron.append((nombre, f"{type(e).__name__}: {e}"))
+            print(f"  NO SE PUDO RESPALDAR: {type(e).__name__}: {e}", flush=True)
+
+    if fallaron:
+        print("\nATENCION: hoy no se pudieron respaldar los documentos de:", flush=True)
+        for nombre, motivo in fallaron:
+            print(f"   - {nombre}: {motivo}", flush=True)
+        return 1
     return 0
 
 
@@ -244,6 +258,7 @@ def _respaldar(sb, destino, proyecto: str) -> None:
     copiados = {"contrato": 0, "anexo": 0, "recibo": 0, "comprobante": 0}
     iguales = {"contrato": 0, "anexo": 0, "recibo": 0, "comprobante": 0}
     omitidos = 0
+    sin_copiar = []
 
     for item in _listar_storage(sb, prefijo):
         nombre = item.get("name") or ""
@@ -260,15 +275,25 @@ def _respaldar(sb, destino, proyecto: str) -> None:
             if not tipo:
                 omitidos += 1
                 continue
-            data = sb.storage.from_(BUCKET).download(f"{ruta}/{fname}")
+            try:
+                data = utils.reintentar(
+                    f"bajando «{fname}»",
+                    lambda: sb.storage.from_(BUCKET).download(f"{ruta}/{fname}"),
+                    intentos=3)
+            except Exception as e:
+                # Se anota y se sigue: perder una copia es malo, pero dejar sin
+                # respaldo a los otros 70 apartamentos es mucho peor.
+                sin_copiar.append(f"{ruta}/{fname} ({type(e).__name__})")
+                continue
             resultado = destino.poner(tipo, nombre, fname, data)
             if resultado == "copiado":
                 copiados[tipo] += 1
             else:
                 iguales[tipo] += 1
 
-    emitidos = (sb.table("recibos").select("*").eq("estado", "emitido")
-                .eq("proyecto", proyecto).limit(2000).execute().data) or []
+    emitidos = utils.reintentar("leyendo los recibos emitidos", lambda: (
+        sb.table("recibos").select("*").eq("estado", "emitido")
+          .eq("proyecto", proyecto).limit(2000).execute().data) or [])
     for r in emitidos:
         unidad = r.get("unidad") or "sin-unidad"
         num = r["num"]
@@ -288,8 +313,9 @@ def _respaldar(sb, destino, proyecto: str) -> None:
         else:
             iguales["recibo"] += 1
 
-    anulados = (sb.table("recibos").select("num,unidad").eq("estado", "anulado")
-            .eq("proyecto", proyecto).limit(2000).execute().data) or []
+    anulados = utils.reintentar("leyendo los recibos anulados", lambda: (
+        sb.table("recibos").select("num,unidad").eq("estado", "anulado")
+          .eq("proyecto", proyecto).limit(2000).execute().data) or [])
     renombrados = 0
     for r in anulados:
         if destino.anular_recibo(r.get("unidad") or "sin-unidad", r["num"]):
@@ -305,6 +331,13 @@ def _respaldar(sb, destino, proyecto: str) -> None:
         f"otros adjuntos sin copiar {omitidos}.",
         flush=True,
     )
+    if sin_copiar:
+        print(f"  OJO: {len(sin_copiar)} documento(s) no se pudieron bajar hoy:",
+              flush=True)
+        for x in sin_copiar[:10]:
+            print(f"     - {x}", flush=True)
+        if len(sin_copiar) > 10:
+            print(f"     ...y {len(sin_copiar) - 10} más.", flush=True)
 
 
 if __name__ == "__main__":
