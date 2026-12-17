@@ -149,6 +149,12 @@ El mismo repo tiene dos servicios. El de la API lee `railway.toml`. El de respal
 
 Destino: `1. PROYECTO RIVIERA PARK/Riviera Par App de abonos/{apartamento}/`
 
+En Villas del Bosque los lotes no cuelgan de la raíz: van dentro de `Fase 1`,
+`Fase 2` y `Fase 3`. El respaldo busca la carpeta del lote primero en la raíz y
+después dentro de cada subcarpeta, y solo la crea si no aparece en ninguna. Sin
+eso dejaba una segunda carpeta del mismo lote al lado de las fases, que es
+justo el duplicado que al equipo le cuesta tiempo.
+
 En la carpeta de cada apartamento van juntos el contrato, el anexo y los recibos.
 
 - Contrato: el nombre contiene `contrato` o `cpp`. Dos ya estaban como `CPP.pdf` y `1.CPP Javier Tellez.pdf`.

@@ -87,8 +87,23 @@ class LocalDestino:
     def __init__(self, carpeta: str = CARPETA_APP):
         self.raiz = DRIVE_RAIZ / carpeta
 
+    def _dir(self, unidad: str) -> Path:
+        """Carpeta del lote. En Villas del Bosque los lotes viven dentro de
+        «Fase 1», «Fase 2» y «Fase 3», así que si la carpeta ya existe ahí se
+        usa esa. Crear otra al lado deja al mismo cliente dos veces en Drive y
+        es retrabajo para quien revisa."""
+        nombre = _apto(unidad)
+        directo = self.raiz / nombre
+        if directo.exists() or not self.raiz.exists():
+            return directo
+        for sub in sorted(x for x in self.raiz.iterdir() if x.is_dir()):
+            dentro = sub / nombre
+            if dentro.exists():
+                return dentro
+        return directo
+
     def poner(self, tipo: str, unidad: str, fname: str, data: bytes) -> str:
-        dest = self.raiz / _apto(unidad) / fname
+        dest = self._dir(unidad) / fname
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists() and dest.stat().st_size == len(data):
             return "igual"
@@ -98,7 +113,7 @@ class LocalDestino:
         return "copiado"
 
     def anular_recibo(self, unidad: str, num: int) -> bool:
-        carpeta = self.raiz / _apto(unidad)
+        carpeta = self._dir(unidad)
         base = f"Recibo_{num}_{unidad.replace('/', '-')}"
         vivo = carpeta / f"{base}.pdf"
         muerto = carpeta / f"{base}_ANULADO.pdf"
@@ -115,6 +130,7 @@ class DriveAPIDestino:
         self.service = service
         self.raiz_id = raiz_id
         self._carpetas = {}
+        self._subs = None
 
     def _buscar(self, nombre: str, parent_id: str, solo_carpeta: bool = False):
         tipo = " and mimeType = 'application/vnd.google-apps.folder'" if solo_carpeta else ""
@@ -152,8 +168,33 @@ class DriveAPIDestino:
         self._carpetas[clave] = creado["id"]
         return creado["id"]
 
+    def _subcarpetas(self) -> list:
+        """Las carpetas que cuelgan de la raíz: en Villas son las fases."""
+        if self._subs is None:
+            r = self.service.files().list(
+                q=(f"'{self.raiz_id}' in parents and trashed = false "
+                   f"and mimeType = 'application/vnd.google-apps.folder'"),
+                fields="files(id,name)", pageSize=200,
+                supportsAllDrives=True, includeItemsFromAllDrives=True,
+            ).execute(num_retries=5)
+            self._subs = [f["id"] for f in r.get("files", [])]
+        return self._subs
+
     def _dir(self, unidad: str) -> str:
-        return self._carpeta(_apto(unidad), self.raiz_id)
+        """Carpeta del lote. Si el equipo la tiene dentro de una subcarpeta
+        —en Villas los lotes van dentro de «Fase 1», «Fase 2» y «Fase 3»— se
+        usa esa. Crear otra en la raíz deja al mismo cliente duplicado."""
+        nombre = _apto(unidad)
+        clave = (self.raiz_id, nombre)
+        if clave in self._carpetas:
+            return self._carpetas[clave]
+        if not self._buscar(nombre, self.raiz_id, solo_carpeta=True):
+            for sub in self._subcarpetas():
+                dentro = self._buscar(nombre, sub, solo_carpeta=True)
+                if dentro:
+                    self._carpetas[clave] = dentro["id"]
+                    return dentro["id"]
+        return self._carpeta(nombre, self.raiz_id)
 
     def poner(self, tipo: str, unidad: str, fname: str, data: bytes) -> str:
         from googleapiclient.http import MediaIoBaseUpload
